@@ -10,8 +10,9 @@
 // Node 22, standard library only, no network. Runs must be deterministic:
 // the same input file produces byte-identical output on every run.
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const COUNTS_FORMAT = "makefun/x-posts-counts/v1";
 const MAX_POSTS = 4;
@@ -60,8 +61,9 @@ function parsePostUrl(raw: string): PostRef | null {
   return null;
 }
 
-// Read and validate POSTS.json from the repository root (the directory this
-// program is run from). Throws an Error with a plain message on any problem:
+// Read and validate POSTS.json from the repository root (the directory that
+// holds this program, wherever the process itself was started from). Throws
+// an Error with a plain message on any problem:
 // the file must be a JSON object of the form {"posts": [...]}, holding 1 to
 // 4 addresses, every one a string that parses as an X status URL, and all
 // named posts must come from a single X account (the handle-less form is
@@ -149,19 +151,28 @@ function buildCountsDocument(posts: PostRef[]): string {
 }
 
 function main(): void {
-  const postsPath = join(process.cwd(), "POSTS.json");
+  // POSTS.json lives beside this program in the repository, not in the
+  // caller's working directory: the grader starts the process from "/" with
+  // the repository mounted elsewhere, so a cwd-relative lookup misses it.
+  const postsPath =
+    process.env.MAKEFUN_BOT_DIR !== undefined
+      ? join(process.env.MAKEFUN_BOT_DIR, "POSTS.json")
+      : fileURLToPath(new URL("./POSTS.json", import.meta.url));
   const { rawText, posts } = loadPosts(postsPath);
 
   const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
   mkdirSync(outDir, { recursive: true });
 
   // A verbatim copy of the validated list, as the entry's hand-in record.
-  writeFileSync(join(outDir, "POSTS.json"), rawText);
+  // Written as a fresh file (never copied, so no read-only source mode is
+  // carried over) and pinned to 0644, the mode the output directory allows.
+  const postsOut = join(outDir, "POSTS.json");
+  writeFileSync(postsOut, rawText);
+  chmodSync(postsOut, 0o644);
   // The placeholder counts file the house replaces with its own reading.
-  writeFileSync(
-    join(outDir, "posts.counts.json"),
-    buildCountsDocument(uniquePosts(posts)),
-  );
+  const countsOut = join(outDir, "posts.counts.json");
+  writeFileSync(countsOut, buildCountsDocument(uniquePosts(posts)));
+  chmodSync(countsOut, 0o644);
 
   console.log(`ok: ${posts.length} post(s) validated, output in ${outDir}`);
 }
